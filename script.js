@@ -16,10 +16,26 @@
   let savedTheme = 'light';
   try { savedTheme = localStorage.getItem('winoptimizer-site-theme') || 'light'; } catch {}
   applyTheme(savedTheme);
+  const switchTheme = (nextTheme) => {
+    const root = document.documentElement;
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    // View Transitions capture the current page and cross-fade into the new palette.
+    // Older browsers use short CSS transitions as a graceful fallback.
+    if (!reduceMotion && typeof document.startViewTransition === 'function') {
+      document.startViewTransition(() => applyTheme(nextTheme));
+    } else {
+      root.classList.add('theme-transitioning');
+      applyTheme(nextTheme);
+      window.setTimeout(() => root.classList.remove('theme-transitioning'), 650);
+    }
+
+    try { localStorage.setItem('winoptimizer-site-theme', nextTheme); } catch {}
+  };
+
   themeToggle?.addEventListener('click', () => {
     const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-    applyTheme(nextTheme);
-    try { localStorage.setItem('winoptimizer-site-theme', nextTheme); } catch {}
+    switchTheme(nextTheme);
   });
 
   const header = document.getElementById('header');
