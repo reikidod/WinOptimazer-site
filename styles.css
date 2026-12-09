@@ -1614,3 +1614,107 @@ html,body,.header,.feature-card,.safety-item,.download-card,.req-table,.faq-item
   background: #20364E;
   border-color: #365B7B;
 }
+
+
+/* Smooth, full-page light/dark theme transition. */
+:root {
+  view-transition-name: root;
+}
+::view-transition-old(root) {
+  animation: site-theme-out .22s ease both;
+}
+::view-transition-new(root) {
+  animation: site-theme-in .42s ease both;
+}
+@keyframes site-theme-out {
+  to { opacity: 0; }
+}
+@keyframes site-theme-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Fallback for browsers without the View Transitions API. */
+html.theme-transitioning,
+html.theme-transitioning body,
+html.theme-transitioning body *,
+html.theme-transitioning body *::before,
+html.theme-transitioning body *::after {
+  transition:
+    color .48s ease,
+    background-color .48s ease,
+    border-color .48s ease,
+    box-shadow .48s ease,
+    fill .48s ease,
+    stroke .48s ease !important;
+}
+
+/* Consistent rounded geometry for every card family across all site pages. */
+:root {
+  --card-radius: 20px;
+  --card-radius-inner: 14px;
+}
+.feature-card,
+.safety-item,
+.download-card,
+.req-table,
+.faq-item,
+.intro-panel,
+.guide-card,
+.problem-picker,
+.problem-result,
+.comparison-wrap,
+.site-stat-card,
+.site-stats-chart-panel,
+.knowledge-card,
+.release-content,
+.feature-page-card,
+.roadmap-stage,
+.roadmap-overview,
+.roadmap-loading,
+.roadmap-error,
+.levels-panel,
+.guide-steps,
+.site-stat-card,
+.site-stats-chart-panel {
+  border-radius: var(--card-radius) !important;
+  background-clip: padding-box;
+}
+.feature-card,
+.safety-item,
+.download-card,
+.req-table,
+.faq-item,
+.intro-panel,
+.guide-card,
+.problem-picker,
+.problem-result,
+.comparison-wrap,
+.site-stat-card,
+.site-stats-chart-panel,
+.knowledge-card,
+.release-content,
+.feature-page-card,
+.roadmap-stage,
+.roadmap-overview,
+.levels-panel,
+.guide-steps {
+  overflow: hidden;
+}
+.card-mock,
+.window-frame {
+  border-radius: var(--card-radius);
+  overflow: hidden;
+}
+.feature-icon-wrap,
+.knowledge-icon,
+.roadmap-stage-number {
+  border-radius: var(--card-radius-inner);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none !important;
+  }
+}
