@@ -28,7 +28,7 @@ npx wrangler deploy
 
 The migrations add the site-statistics tables, separate link-click counts, and the GitHub release asset state/snapshot tables. Migration `0004_github_release_downloads.sql` adds the actual-download aggregate without dropping or modifying the earlier theme-pairing tables. Apply migrations only after confirming the Worker is configured for the intended D1 database.
 
-All request bodies are capped at 1 KiB while streaming, not just by trusting the optional `Content-Length` header. Browser POST requests without an allowed `Origin` are rejected. A per-tab heartbeat write is throttled to one update every 15 seconds, and download events are idempotent by event UUID.
+All request bodies are capped at 1 KiB while streaming, not just by trusting the optional `Content-Length` header. Browser POST requests without an allowed `Origin` are rejected. A per-tab heartbeat write is throttled to one update every 15 seconds, and download events are idempotent by event UUID. Expired session hashes, active-tab records, download-event IDs and download snapshots are cleaned by the hourly scheduled handler, not by every visitor request; this avoids repeated table-wide DELETE work on the hot request path.
 
 CORS is not authentication: non-browser clients can forge an `Origin` header or generate new UUIDs. Before treating page-view counters as abuse-resistant, configure a Cloudflare edge rate-limiting rule for `api.winoptimizer.com`:
 - Match `POST` requests under `/v1/site/*`.
