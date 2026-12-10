@@ -356,6 +356,43 @@ test("statistics endpoints are unavailable without the D1 binding", async () => 
   assert.equal(heartbeat.status, 503);
 });
 
+test("hourly scheduled cleanup expires old analytics rows outside request paths", async () => {
+  const DB = new FakeD1();
+  const now = Math.floor(Date.now() / 1000);
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  DB.sessions.add("2020-01-01|old-session-hash");
+  DB.sessions.add(today + "|current-session-hash");
+  DB.active.set("expired-tab", now - 300);
+  DB.active.set("active-tab", now - 30);
+  DB.downloadEvents.set("expired-event", { createdAt: now - 31 * 24 * 60 * 60 });
+  DB.downloadEvents.set("current-event", { createdAt: now });
+  DB.downloadSnapshots.push(
+    { captured_at: now - 46 * 24 * 60 * 60, asset_id: 1, tag_name: "v1", asset_kind: "installer", delta: 1, cumulative: 1 },
+    { captured_at: now, asset_id: 2, tag_name: "v2", asset_kind: "portable", delta: 0, cumulative: 0 }
+  );
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("[]", {
+    status: 200,
+    headers: { "Content-Type": "application/json" }
+  });
+
+  try {
+    await worker.scheduled({ scheduledTime: Date.now() }, { ...env, DB });
+
+    assert.equal(DB.sessions.has("2020-01-01|old-session-hash"), false);
+    assert.equal(DB.sessions.has(today + "|current-session-hash"), true);
+    assert.equal(DB.active.has("expired-tab"), false);
+    assert.equal(DB.active.has("active-tab"), true);
+    assert.equal(DB.downloadEvents.has("expired-event"), false);
+    assert.equal(DB.downloadEvents.has("current-event"), true);
+    assert.equal(DB.downloadSnapshots.length, 1);
+    assert.equal(DB.downloadSnapshots[0].asset_id, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("scheduled GitHub sync records real installer and portable download deltas once", async () => {
   const DB = new FakeD1();
   const originalFetch = globalThis.fetch;
