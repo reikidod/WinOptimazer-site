@@ -135,11 +135,6 @@ async function recordVisit(request, env) {
   const day = todayUtc();
   const sessionHash = await hashSession(day, input.sessionId);
 
-  // Keep only today's one-way session hashes. Historical reporting uses daily aggregates.
-  await env.DB.prepare("DELETE FROM site_daily_sessions WHERE day < ?")
-    .bind(day)
-    .run();
-
   const inserted = await env.DB.prepare(
     "INSERT OR IGNORE INTO site_daily_sessions (day, session_hash) VALUES (?, ?)"
   ).bind(day, sessionHash).run();
@@ -169,12 +164,6 @@ async function recordHeartbeat(request, env) {
 
   const now = Math.floor(Date.now() / 1000);
   const sessionHash = await hashSession("active", input.sessionId);
-
-  // A tab is considered online for 90 seconds after its last heartbeat.
-  // Limit writes from the same tab to one update per 15 seconds.
-  await env.DB.prepare("DELETE FROM site_active_sessions WHERE last_seen < ?")
-    .bind(now - 120)
-    .run();
 
   await env.DB.prepare(
     "INSERT INTO site_active_sessions (session_hash, last_seen) VALUES (?, ?) " +
@@ -244,6 +233,22 @@ async function fetchPublishedReleasePages(env) {
   throw new Error("GitHub release pagination limit reached; refusing a partial snapshot");
 }
 
+async function cleanupExpiredAnalytics(env, now = Math.floor(Date.now() / 1000)) {
+  if (!env.DB)
+    throw new Error("Statistics database is not configured");
+
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  // Expensive table maintenance runs hourly instead of on every page view or heartbeat.
+  await Promise.all([
+    env.DB.prepare("DELETE FROM site_daily_sessions WHERE day < ?").bind(today).run(),
+    env.DB.prepare("DELETE FROM site_active_sessions WHERE last_seen < ?").bind(now - 120).run(),
+    env.DB.prepare("DELETE FROM site_download_events WHERE created_at < ?")
+      .bind(now - 30 * 24 * 60 * 60).run(),
+    env.DB.prepare("DELETE FROM github_download_snapshots WHERE captured_at < ?")
+      .bind(now - 45 * 24 * 60 * 60).run()
+  ]);
+}
+
 async function syncGitHubReleaseDownloads(env, capturedAt = Math.floor(Date.now() / 1000)) {
   if (!env.DB)
     throw new Error("Statistics database is not configured");
@@ -310,11 +315,6 @@ async function syncGitHubReleaseDownloads(env, capturedAt = Math.floor(Date.now(
     observed++;
   }
 
-  // The UI needs hourly history for 24h and daily history for 30d; older snapshots are no longer useful.
-  await env.DB.prepare("DELETE FROM github_download_snapshots WHERE captured_at < ?")
-    .bind(capturedAt - 45 * 24 * 60 * 60)
-    .run();
-
   return { observedAssets: observed, newDownloads, capturedAt };
 }
 
@@ -335,11 +335,6 @@ async function recordDownload(request, env) {
 
   const now = Math.floor(Date.now() / 1000);
   const day = todayUtc();
-
-  // Event identifiers are retained for 30 days solely for request idempotency.
-  await env.DB.prepare("DELETE FROM site_download_events WHERE created_at < ?")
-    .bind(now - 30 * 24 * 60 * 60)
-    .run();
 
   const inserted = await env.DB.prepare(
     "INSERT OR IGNORE INTO site_download_events (event_id, day, asset, created_at) VALUES (?, ?, ?, ?)"
@@ -556,6 +551,16 @@ export default {
   },
 
   async scheduled(controller, env) {
-    return syncGitHubReleaseDownloads(env);
+    const now = Math.floor(Date.now() / 1000);
+    const results = await Promise.allSettled([
+      cleanupExpiredAnalytics(env, now),
+      syncGitHubReleaseDownloads(env, now)
+    ]);
+
+    const cleanupResult = results[0];
+    const syncResult = results[1];
+    if (cleanupResult.status === "rejected") throw cleanupResult.reason;
+    if (syncResult.status === "rejected") throw syncResult.reason;
+    return syncResult.value;
   }
 };
