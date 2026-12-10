@@ -167,6 +167,117 @@ async function readDownloadBody(request) {
   return { error: fail("Content-Type must be application/json or text/plain", 415) };
 }
 
+function classifyReleaseAsset(name) {
+  if (typeof name !== "string" || !name.startsWith("WinOptimizer-"))
+    return null;
+  if (/\.exe$/i.test(name)) return "installer";
+  if (/\.zip$/i.test(name)) return "portable";
+  return null;
+}
+
+async function fetchPublishedReleasePages(env) {
+  const releases = [];
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    "User-Agent": "WinOptimizer-Site-Statistics"
+  };
+  if (env.GITHUB_TOKEN)
+    headers.Authorization = "Bearer " + env.GITHUB_TOKEN;
+
+  for (let page = 1; page <= 5; page++) {
+    const response = await fetch(
+      "https://api.github.com/repos/reikidod/WinOptimazer/releases?per_page=100&page=" + page,
+      { headers }
+    );
+    if (!response.ok)
+      throw new Error("GitHub Releases API returned HTTP " + response.status);
+
+    const batch = await response.json();
+    if (!Array.isArray(batch))
+      throw new Error("GitHub Releases API returned an invalid response");
+
+    releases.push(...batch);
+    if (batch.length < 100) return releases;
+  }
+
+  throw new Error("GitHub release pagination limit reached; refusing a partial snapshot");
+}
+
+async function syncGitHubReleaseDownloads(env, capturedAt = Math.floor(Date.now() / 1000)) {
+  if (!env.DB)
+    throw new Error("Statistics database is not configured");
+
+  // Fetch every page before writing anything, so API errors never create partial snapshots.
+  const releases = await fetchPublishedReleasePages(env);
+  const assets = [];
+
+  for (const release of releases) {
+    if (release.draft || !Array.isArray(release.assets)) continue;
+    for (const asset of release.assets) {
+      const kind = classifyReleaseAsset(asset.name);
+      if (!kind || asset.state !== "uploaded" || !Number.isInteger(asset.id)) continue;
+      assets.push({
+        id: asset.id,
+        tagName: String(release.tag_name || "unknown").slice(0, 128),
+        publishedAt: typeof release.published_at === "string" ? release.published_at : null,
+        name: asset.name.slice(0, 255),
+        kind,
+        downloads: Math.max(0, Number(asset.download_count) || 0)
+      });
+    }
+  }
+
+  const day = new Date(capturedAt * 1000).toISOString().slice(0, 10);
+  let observed = 0;
+  let newDownloads = 0;
+
+  for (const asset of assets) {
+    const previous = await env.DB.prepare(
+      "SELECT download_count FROM github_release_asset_state WHERE asset_id = ?"
+    ).bind(asset.id).first();
+
+    // The first observation establishes a lifetime baseline; it is not misrepresented as a download today.
+    const delta = previous
+      ? Math.max(0, asset.downloads - Number(previous.download_count || 0))
+      : 0;
+
+    await env.DB.prepare(
+      "INSERT INTO github_release_asset_state " +
+      "(asset_id, tag_name, published_at, asset_name, asset_kind, download_count, updated_at) " +
+      "VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(asset_id) DO UPDATE SET " +
+      "tag_name = excluded.tag_name, published_at = excluded.published_at, " +
+      "asset_name = excluded.asset_name, asset_kind = excluded.asset_kind, " +
+      "download_count = excluded.download_count, updated_at = excluded.updated_at"
+    ).bind(
+      asset.id, asset.tagName, asset.publishedAt, asset.name, asset.kind, asset.downloads, capturedAt
+    ).run();
+
+    await env.DB.prepare(
+      "INSERT INTO github_download_snapshots " +
+      "(captured_at, asset_id, tag_name, asset_kind, delta, cumulative) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(capturedAt, asset.id, asset.tagName, asset.kind, delta, asset.downloads).run();
+
+    if (delta > 0) {
+      await env.DB.prepare(
+        "INSERT INTO site_daily_stats (day, views, sessions, downloads, github_downloads) " +
+        "VALUES (?, 0, 0, 0, ?) ON CONFLICT(day) DO UPDATE SET " +
+        "github_downloads = site_daily_stats.github_downloads + excluded.github_downloads"
+      ).bind(day, delta).run();
+      newDownloads += delta;
+    }
+    observed++;
+  }
+
+  // The UI needs hourly history for 24h and daily history for 30d; older snapshots are no longer useful.
+  await env.DB.prepare("DELETE FROM github_download_snapshots WHERE captured_at < ?")
+    .bind(capturedAt - 45 * 24 * 60 * 60)
+    .run();
+
+  return { observedAssets: observed, newDownloads, capturedAt };
+}
+
 async function recordDownload(request, env) {
   if (!env.DB)
     return fail("Statistics database is not configured", 503);
@@ -209,7 +320,7 @@ async function readStatistics(url, env) {
   const today = todayUtc();
   const startDay = dayOffset(today, -(daysCount - 1));
   const result = await env.DB.prepare(
-    "SELECT day, views, sessions, downloads FROM site_daily_stats WHERE day >= ? ORDER BY day ASC"
+    "SELECT day, views, sessions, downloads, github_downloads FROM site_daily_stats WHERE day >= ? ORDER BY day ASC"
   ).bind(startDay).all();
 
   const byDay = new Map(
@@ -219,31 +330,134 @@ async function readStatistics(url, env) {
         day: row.day,
         views: Number(row.views) || 0,
         sessions: Number(row.sessions) || 0,
-        downloads: Number(row.downloads) || 0
+        downloads: Number(row.github_downloads) || 0,
+        downloadClicks: Number(row.downloads) || 0
       }
     ])
   );
 
   const daily = Array.from({ length: daysCount }, (_, index) => {
     const day = dayOffset(startDay, index);
-    return byDay.get(day) || { day, views: 0, sessions: 0, downloads: 0 };
+    return byDay.get(day) || { day, views: 0, sessions: 0, downloads: 0, downloadClicks: 0 };
   });
 
   const totalViews = daily.reduce((sum, row) => sum + row.views, 0);
   const totalSessions = daily.reduce((sum, row) => sum + row.sessions, 0);
   const totalDownloads = daily.reduce((sum, row) => sum + row.downloads, 0);
-  const todayRow = byDay.get(today) || { day: today, views: 0, sessions: 0, downloads: 0 };
+  const totalDownloadClicks = daily.reduce((sum, row) => sum + row.downloadClicks, 0);
+  const todayRow = byDay.get(today) || {
+    day: today, views: 0, sessions: 0, downloads: 0, downloadClicks: 0
+  };
   const now = Math.floor(Date.now() / 1000);
   const active = await env.DB.prepare(
     "SELECT COUNT(*) AS active FROM site_active_sessions WHERE last_seen >= ?"
   ).bind(now - 90).first();
+  const lifetime = await env.DB.prepare(
+    "SELECT COALESCE(SUM(download_count), 0) AS downloads FROM github_release_asset_state"
+  ).first();
 
   return json({
     days: daysCount,
     today: todayRow,
-    totals: { views: totalViews, sessions: totalSessions, downloads: totalDownloads },
+    totals: {
+      views: totalViews,
+      sessions: totalSessions,
+      downloads: totalDownloads,
+      downloadClicks: totalDownloadClicks,
+      lifetimeDownloads: Number(lifetime?.downloads || 0)
+    },
     activeNow: Number(active?.active || 0),
     daily
+  });
+}
+
+async function readDownloadSeries(url, env) {
+  if (!env.DB)
+    return fail("Statistics database is not configured", 503);
+
+  const period = url.searchParams.get("period") || "7d";
+  if (!["24h", "7d", "30d"].includes(period))
+    return fail("Period must be 24h, 7d or 30d");
+
+  const now = Math.floor(Date.now() / 1000);
+  const hourly = period === "24h";
+  const bucketSeconds = hourly ? 60 * 60 : 24 * 60 * 60;
+  const count = hourly ? 24 : period === "7d" ? 7 : 30;
+  const currentBucket = Math.floor(now / bucketSeconds) * bucketSeconds;
+  const firstBucket = currentBucket - (count - 1) * bucketSeconds;
+  const rows = await env.DB.prepare(
+    "SELECT captured_at, asset_kind, delta FROM github_download_snapshots " +
+    "WHERE captured_at >= ? AND captured_at <= ? ORDER BY captured_at ASC"
+  ).bind(firstBucket, now).all();
+
+  const buckets = new Map();
+  for (let index = 0; index < count; index++) {
+    const bucket = firstBucket + index * bucketSeconds;
+    buckets.set(bucket, { bucket, installer: 0, portable: 0, downloads: 0 });
+  }
+
+  for (const row of rows.results || []) {
+    const bucket = Math.floor(Number(row.captured_at) / bucketSeconds) * bucketSeconds;
+    const target = buckets.get(bucket);
+    if (!target) continue;
+    const delta = Math.max(0, Number(row.delta) || 0);
+    if (row.asset_kind === "installer") target.installer += delta;
+    if (row.asset_kind === "portable") target.portable += delta;
+    target.downloads += delta;
+  }
+
+  const series = [...buckets.values()].map(point => ({
+    ...point,
+    label: hourly
+      ? new Date(point.bucket * 1000).toISOString().slice(11, 16)
+      : new Date(point.bucket * 1000).toISOString().slice(0, 10)
+  }));
+
+  return json({
+    period,
+    total: series.reduce((sum, point) => sum + point.downloads, 0),
+    installer: series.reduce((sum, point) => sum + point.installer, 0),
+    portable: series.reduce((sum, point) => sum + point.portable, 0),
+    series
+  });
+}
+
+async function readReleaseDownloads(env) {
+  if (!env.DB)
+    return fail("Statistics database is not configured", 503);
+
+  const result = await env.DB.prepare(
+    "SELECT tag_name, published_at, asset_kind, SUM(download_count) AS downloads " +
+    "FROM github_release_asset_state GROUP BY tag_name, published_at, asset_kind " +
+    "ORDER BY published_at DESC, tag_name DESC"
+  ).all();
+
+  const releases = new Map();
+  for (const row of result.results || []) {
+    if (!releases.has(row.tag_name)) {
+      releases.set(row.tag_name, {
+        tag: row.tag_name,
+        publishedAt: row.published_at,
+        installer: 0,
+        portable: 0,
+        total: 0
+      });
+    }
+    const release = releases.get(row.tag_name);
+    const downloads = Number(row.downloads) || 0;
+    if (row.asset_kind === "installer") release.installer += downloads;
+    if (row.asset_kind === "portable") release.portable += downloads;
+    release.total += downloads;
+  }
+
+  const items = [...releases.values()];
+  return json({
+    totals: {
+      installer: items.reduce((sum, item) => sum + item.installer, 0),
+      portable: items.reduce((sum, item) => sum + item.portable, 0),
+      downloads: items.reduce((sum, item) => sum + item.total, 0)
+    },
+    releases: items
   });
 }
 
@@ -272,6 +486,12 @@ async function handle(request, env) {
   if (request.method === "GET" && path === "/v1/site/stats")
     return readStatistics(url, env);
 
+  if (request.method === "GET" && path === "/v1/site/downloads")
+    return readDownloadSeries(url, env);
+
+  if (request.method === "GET" && path === "/v1/site/releases")
+    return readReleaseDownloads(env);
+
   return fail("Not found", 404);
 }
 
@@ -289,5 +509,9 @@ export default {
     } catch {
       return fail("Internal server error", 500);
     }
+  },
+
+  async scheduled(controller, env) {
+    return syncGitHubReleaseDownloads(env);
   }
 };
