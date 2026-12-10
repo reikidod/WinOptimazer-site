@@ -88,7 +88,7 @@
     if (!root) return;
 
     root.replaceChildren();
-    const values = rows.map(row => Math.max(0, Number(row.views) || 0));
+    const values = rows.map(row => Math.max(0, Number(row[valueKey]) || 0));
     const max = Math.max(1, ...values);
 
     rows.forEach((row, index) => {
@@ -142,7 +142,7 @@
     setText("siteStatsViews30", numberFormat.format(data.totals?.views || 0));
     setText("siteStatsDownloads30", numberFormat.format(data.totals?.downloads || 0));
     setText("siteStatsOnline", numberFormat.format(data.activeNow || 0));
-    renderChart((data.daily || []).slice(-7));
+    const lastSevenDays = (data.daily || []).slice(-7);\n    renderChart(lastSevenDays, "siteStatsChart", "views");\n    renderChart(lastSevenDays, "siteStatsDownloadsChart", "downloads");
     setText("siteStatsUpdated", "Обновлено: " + new Intl.DateTimeFormat("ru-RU", {
       hour: "2-digit", minute: "2-digit"
     }).format(new Date()));
