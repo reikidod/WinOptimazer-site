@@ -18,11 +18,11 @@ The online figure is an approximate number of active browser tabs, not a count o
 
 The Worker uses the existing D1 database `winoptimizer-theme-sync`, binding `DB`, and the allowed origins `https://winoptimizer.com`, `https://www.winoptimizer.com` and `https://reikidod.github.io`.
 
-Deploy the Worker from the `worker` directory after reviewing the diff:
+From the `worker` directory, apply the additive D1 migration first, then deploy the Worker after reviewing the diff. This avoids deploying code that expects columns not yet present:
 
 ```sh
-npx wrangler deploy
 npx wrangler d1 migrations apply winoptimizer-theme-sync --remote
+npx wrangler deploy
 ```
 
 The migration adds `downloads` to `site_daily_stats`, plus `site_active_sessions` and `site_download_events`. It does not drop or modify the earlier theme-pairing tables. Apply migrations only after confirming the Worker is configured for the intended D1 database.
