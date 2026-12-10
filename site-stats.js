@@ -88,11 +88,13 @@
     });
   };
 
-  const renderChart = (rows) => {
-    const root = document.getElementById("siteStatsChart");
+  const renderChart = (rows, rootId, valueKey) => {
+    const root = document.getElementById(rootId);
     if (!root) return;
 
     root.replaceChildren();
+    root.style.gridTemplateColumns = `repeat(${Math.max(1, rows.length)}, minmax(0, 1fr))`;
+    root.style.minWidth = rows.length > 12 ? `${rows.length * 30}px` : "0";
     const values = rows.map(row => Math.max(0, Number(row[valueKey]) || 0));
     const max = Math.max(1, ...values);
 
@@ -115,14 +117,90 @@
 
       const label = document.createElement("span");
       label.className = "site-stats-bar-label";
-      const date = new Date(row.day + "T00:00:00Z");
-      label.textContent = new Intl.DateTimeFormat("ru-RU", {
-        day: "2-digit", month: "2-digit", timeZone: "UTC"
-      }).format(date);
+      if (row.label) {
+        label.textContent = row.label;
+      } else {
+        const date = new Date(row.day + "T00:00:00Z");
+        label.textContent = new Intl.DateTimeFormat("ru-RU", {
+          day: "2-digit", month: "2-digit", timeZone: "UTC"
+        }).format(date);
+      }
 
       column.append(value, track, label);
       root.append(column);
     });
+  };
+
+  const loadDownloadSeries = async (period = "7d") => {
+    const response = await fetch(API + "/v1/site/downloads?period=" + encodeURIComponent(period), {
+      method: "GET",
+      mode: "cors",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const data = await response.json();
+    renderChart(data.series || [], "siteStatsDownloadsChart", "downloads");
+    setText("siteStatsDownloadsPeriodTotal", numberFormat.format(data.total || 0));
+    return data;
+  };
+
+  const loadReleaseStatistics = async () => {
+    const response = await fetch(API + "/v1/site/releases", {
+      method: "GET",
+      mode: "cors",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      cache: "no-store",
+      headers: { Accept: "application/json" }
+    });
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const data = await response.json();
+    setText("siteStatsLifetimeDownloads", numberFormat.format(data.totals?.downloads || 0));
+
+    const root = document.getElementById("siteStatsReleases");
+    if (!root) return data;
+    root.replaceChildren();
+
+    const releases = Array.isArray(data.releases) ? data.releases : [];
+    if (!releases.length) {
+      const empty = document.createElement("p");
+      empty.className = "site-stats-loading";
+      empty.textContent = "Ожидаем первый опрос GitHub Releases.";
+      root.append(empty);
+      return data;
+    }
+
+    const table = document.createElement("table");
+    table.className = "site-stats-release-table";
+    const head = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    ["Версия", "Установщик", "Портативная", "Всего"].forEach(value => {
+      const cell = document.createElement("th");
+      cell.scope = "col";
+      cell.textContent = value;
+      headerRow.append(cell);
+    });
+    head.append(headerRow);
+    const body = document.createElement("tbody");
+
+    releases.slice(0, 20).forEach(release => {
+      const row = document.createElement("tr");
+      [release.tag, numberFormat.format(release.installer || 0),
+        numberFormat.format(release.portable || 0), numberFormat.format(release.total || 0)]
+        .forEach(value => {
+          const cell = document.createElement("td");
+          cell.textContent = String(value);
+          row.append(cell);
+        });
+      body.append(row);
+    });
+
+    table.append(head, body);
+    root.append(table);
+    return data;
   };
 
   const loadStatistics = async () => {
@@ -146,10 +224,10 @@
     setText("siteStatsDownloadsToday", numberFormat.format(data.today?.downloads || 0));
     setText("siteStatsViews30", numberFormat.format(data.totals?.views || 0));
     setText("siteStatsDownloads30", numberFormat.format(data.totals?.downloads || 0));
+    setText("siteStatsLifetimeDownloads", numberFormat.format(data.totals?.lifetimeDownloads || 0));
     setText("siteStatsOnline", numberFormat.format(data.activeNow || 0));
     const lastSevenDays = (data.daily || []).slice(-7);
     renderChart(lastSevenDays, "siteStatsChart", "views");
-    renderChart(lastSevenDays, "siteStatsDownloadsChart", "downloads");
     setText("siteStatsUpdated", "Обновлено: " + new Intl.DateTimeFormat("ru-RU", {
       hour: "2-digit", minute: "2-digit"
     }).format(new Date()));
@@ -159,31 +237,44 @@
   const initialize = async () => {
     trackDownloadClicks();
 
-    const results = await Promise.allSettled([trackPageView(), sendHeartbeat()]);
+    const results = await Promise.allSettled([
+      trackPageView(),
+      sendHeartbeat(),
+      loadStatistics(),
+      loadDownloadSeries("7d"),
+      loadReleaseStatistics()
+    ]);
     if (results.some(result => result.status === "rejected")) {
       setText("siteStatsStatus", "Часть статистики временно недоступна. Работа сайта и загрузок не затронута.");
     }
 
-    try {
-      await loadStatistics();
-    } catch {
-      setText("siteStatsStatus", "Статистика временно недоступна. Данные сайта не затронуты; попробуйте обновить страницу позже.");
-      const chart = document.getElementById("siteStatsChart");
-      if (chart) {
-        chart.replaceChildren();
-        const message = document.createElement("p");
-        message.className = "site-stats-loading";
-        message.textContent = "Не удалось загрузить статистику.";
-        chart.append(message);
-      }
-    }
+    document.querySelectorAll("[data-download-period]").forEach(button => {
+      button.addEventListener("click", () => {
+        const period = button.getAttribute("data-download-period");
+        if (!period) return;
+        document.querySelectorAll("[data-download-period]").forEach(item => {
+          const selected = item === button;
+          item.classList.toggle("active", selected);
+          item.setAttribute("aria-pressed", selected ? "true" : "false");
+        });
+        void loadDownloadSeries(period).catch(() => {
+          setText("siteStatsStatus", "Не удалось обновить график загрузок. Попробуйте позже.");
+        });
+      });
+    });
 
-    // Tabs send a lightweight heartbeat only while visible. The server expires them after 90 seconds.
+    // Tabs send a lightweight heartbeat only while visible. Release counters are refreshed less often.
     window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void sendHeartbeat().catch(() => {});
       void loadStatistics().catch(() => {});
     }, 30_000);
+    window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      const selected = document.querySelector("[data-download-period].active");
+      void loadDownloadSeries(selected?.getAttribute("data-download-period") || "7d").catch(() => {});
+      void loadReleaseStatistics().catch(() => {});
+    }, 5 * 60_000);
 
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible")
