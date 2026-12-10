@@ -50,7 +50,7 @@ function dayOffset(day, offset) {
   return date.toISOString().slice(0, 10);
 }
 
-function validSessionId(value) {
+function validUuid(value) {
   return typeof value === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
@@ -67,22 +67,27 @@ async function readBody(request) {
   return request.json();
 }
 
+async function readJsonBody(request) {
+  const contentType = request.headers.get("Content-Type") || "";
+  if (!contentType.toLowerCase().includes("application/json"))
+    return { error: fail("Content-Type must be application/json", 415) };
+
+  try {
+    return { input: await readBody(request) };
+  } catch {
+    return { error: fail("Invalid JSON body") };
+  }
+}
+
 async function recordVisit(request, env) {
   if (!env.DB)
     return fail("Statistics database is not configured", 503);
 
-  const contentType = request.headers.get("Content-Type") || "";
-  if (!contentType.toLowerCase().includes("application/json"))
-    return fail("Content-Type must be application/json", 415);
+  const body = await readJsonBody(request);
+  if (body.error) return body.error;
+  const input = body.input;
 
-  let input;
-  try {
-    input = await readBody(request);
-  } catch {
-    return fail("Invalid JSON body");
-  }
-
-  if (!validSessionId(input.sessionId))
+  if (!validUuid(input.sessionId))
     return fail("A valid tab sessionId is required");
 
   const day = todayUtc();
@@ -100,13 +105,76 @@ async function recordVisit(request, env) {
   const isNewSession = Number(inserted.meta?.changes || 0) > 0;
 
   await env.DB.prepare(
-    "INSERT INTO site_daily_stats (day, views, sessions) VALUES (?, 1, ?) " +
+    "INSERT INTO site_daily_stats (day, views, sessions, downloads) VALUES (?, 1, ?, 0) " +
     "ON CONFLICT(day) DO UPDATE SET " +
     "views = site_daily_stats.views + 1, " +
     "sessions = site_daily_stats.sessions + excluded.sessions"
   ).bind(day, isNewSession ? 1 : 0).run();
 
   return json({ accepted: true, day }, 202);
+}
+
+async function recordHeartbeat(request, env) {
+  if (!env.DB)
+    return fail("Statistics database is not configured", 503);
+
+  const body = await readJsonBody(request);
+  if (body.error) return body.error;
+  const input = body.input;
+
+  if (!validUuid(input.sessionId))
+    return fail("A valid tab sessionId is required");
+
+  const now = Math.floor(Date.now() / 1000);
+  const sessionHash = await hashSession("active", input.sessionId);
+
+  // A tab is considered online for 90 seconds after its last heartbeat.
+  // Limit writes from the same tab to one update per 15 seconds.
+  await env.DB.prepare("DELETE FROM site_active_sessions WHERE last_seen < ?")
+    .bind(now - 120)
+    .run();
+
+  await env.DB.prepare(
+    "INSERT INTO site_active_sessions (session_hash, last_seen) VALUES (?, ?) " +
+    "ON CONFLICT(session_hash) DO UPDATE SET last_seen = excluded.last_seen " +
+    "WHERE site_active_sessions.last_seen <= excluded.last_seen - 15"
+  ).bind(sessionHash, now).run();
+
+  const active = await env.DB.prepare(
+    "SELECT COUNT(*) AS active FROM site_active_sessions WHERE last_seen >= ?"
+  ).bind(now - 90).first();
+
+  return json({ accepted: true, activeNow: Number(active?.active || 0) }, 202);
+}
+
+async function recordDownload(request, env) {
+  if (!env.DB)
+    return fail("Statistics database is not configured", 503);
+
+  const body = await readJsonBody(request);
+  if (body.error) return body.error;
+  const input = body.input;
+
+  if (!validUuid(input.eventId))
+    return fail("A valid eventId is required");
+
+  // Only count the primary public installer link. Never accept arbitrary URLs or asset names.
+  if (input.asset !== "stable-installer")
+    return fail("Unsupported download asset");
+
+  const now = Math.floor(Date.now() / 1000);
+  const day = todayUtc();
+
+  // Event identifiers are retained for 30 days solely for request idempotency.
+  await env.DB.prepare("DELETE FROM site_download_events WHERE created_at < ?")
+    .bind(now - 30 * 24 * 60 * 60)
+    .run();
+
+  const inserted = await env.DB.prepare(
+    "INSERT OR IGNORE INTO site_download_events (event_id, day, asset, created_at) VALUES (?, ?, ?, ?)"
+  ).bind(input.eventId, day, input.asset, now).run();
+
+  return json({ accepted: true, counted: Number(inserted.meta?.changes || 0) > 0, day }, 202);
 }
 
 async function readStatistics(url, env) {
@@ -121,36 +189,47 @@ async function readStatistics(url, env) {
   const today = todayUtc();
   const startDay = dayOffset(today, -(daysCount - 1));
   const result = await env.DB.prepare(
-    "SELECT day, views, sessions FROM site_daily_stats WHERE day >= ? ORDER BY day ASC"
+    "SELECT day, views, sessions, downloads FROM site_daily_stats WHERE day >= ? ORDER BY day ASC"
   ).bind(startDay).all();
 
   const byDay = new Map(
     (result.results || []).map(row => [
       row.day,
-      { day: row.day, views: Number(row.views) || 0, sessions: Number(row.sessions) || 0 }
+      {
+        day: row.day,
+        views: Number(row.views) || 0,
+        sessions: Number(row.sessions) || 0,
+        downloads: Number(row.downloads) || 0
+      }
     ])
   );
 
   const daily = Array.from({ length: daysCount }, (_, index) => {
     const day = dayOffset(startDay, index);
-    return byDay.get(day) || { day, views: 0, sessions: 0 };
+    return byDay.get(day) || { day, views: 0, sessions: 0, downloads: 0 };
   });
 
   const totalViews = daily.reduce((sum, row) => sum + row.views, 0);
   const totalSessions = daily.reduce((sum, row) => sum + row.sessions, 0);
-  const todayRow = byDay.get(today) || { day: today, views: 0, sessions: 0 };
+  const totalDownloads = daily.reduce((sum, row) => sum + row.downloads, 0);
+  const todayRow = byDay.get(today) || { day: today, views: 0, sessions: 0, downloads: 0 };
+  const now = Math.floor(Date.now() / 1000);
+  const active = await env.DB.prepare(
+    "SELECT COUNT(*) AS active FROM site_active_sessions WHERE last_seen >= ?"
+  ).bind(now - 90).first();
 
   return json({
     days: daysCount,
     today: todayRow,
-    totals: { views: totalViews, sessions: totalSessions },
+    totals: { views: totalViews, sessions: totalSessions, downloads: totalDownloads },
+    activeNow: Number(active?.active || 0),
     daily
   });
 }
 
 async function handle(request, env) {
   const url = new URL(request.url);
-  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const path = url.pathname.replace(/\\/+$/, "") || "/";
 
   if (!originAllowed(request, env))
     return fail("Origin not allowed", 403);
@@ -163,6 +242,12 @@ async function handle(request, env) {
 
   if (request.method === "POST" && path === "/v1/site/visit")
     return recordVisit(request, env);
+
+  if (request.method === "POST" && path === "/v1/site/heartbeat")
+    return recordHeartbeat(request, env);
+
+  if (request.method === "POST" && path === "/v1/site/download")
+    return recordDownload(request, env);
 
   if (request.method === "GET" && path === "/v1/site/stats")
     return readStatistics(url, env);
