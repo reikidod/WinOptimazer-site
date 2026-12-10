@@ -11,6 +11,7 @@ on:
     paths:
       - "worker/**"
       - ".github/workflows/theme-sync-worker.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,3 +31,30 @@ jobs:
           node-version: 22
       - name: Run Worker tests
         run: npm test
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    needs: test
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify Cloudflare credentials
+        shell: bash
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Add CLOUDFLARE_API_TOKEN in repository Actions secrets."; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Add CLOUDFLARE_ACCOUNT_ID in repository Actions secrets."; exit 1; }
+      - name: Apply additive D1 migrations
+        run: npx --yes wrangler@4.53.0 d1 migrations apply winoptimizer-theme-sync --remote
+      - name: Deploy statistics Worker
+        run: npx --yes wrangler@4.53.0 deploy
