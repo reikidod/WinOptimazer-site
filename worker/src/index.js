@@ -399,7 +399,7 @@ async function readDownloadSeries(url, env) {
 
   for (const row of rows.results || []) {
     const bucketIndex = hourly
-      ? Math.floor((Number(row.captured_at) - firstBucket) / bucketSeconds)
+      ? Math.min(count - 1, Math.floor((Number(row.captured_at) - firstBucket) / bucketSeconds))
       : Math.floor(Number(row.captured_at) / bucketSeconds) -
         Math.floor(firstBucket / bucketSeconds);
     const target = buckets.get(bucketIndex);
