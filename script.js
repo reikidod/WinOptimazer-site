@@ -42,29 +42,36 @@
   const toggle = document.getElementById('menuToggle');
   const nav = document.getElementById('nav');
 
-  // Resolve the newest published installer asset (including beta releases).
+  // Resolve the newest stable installer; a prerelease must never replace the public Stable download.
   const resolveLatestInstaller = async () => {
     const links = document.querySelectorAll('[data-download-latest]');
     if (!links.length) return;
     const fallback = 'https://github.com/reikidod/WinOptimazer/releases/latest/download/WinOptimizer-Setup.exe';
+    const versionBadge = document.getElementById('currentVersion');
     try {
-      const response = await fetch('https://api.github.com/repos/reikidod/WinOptimazer/releases?per_page=1', {
+      const response = await fetch('https://api.github.com/repos/reikidod/WinOptimazer/releases?per_page=10', {
         headers: { Accept: 'application/vnd.github+json' },
         cache: 'no-store'
       });
       if (!response.ok) throw new Error(`GitHub Releases API: ${response.status}`);
       const releases = await response.json();
-      const installer = releases.flatMap((release) => release.assets || [])
-        .find((asset) => asset.name === 'WinOptimizer-Setup.exe' && asset.state === 'uploaded');
+      const stableRelease = Array.isArray(releases)
+        ? releases.find((release) => !release.prerelease && !release.draft)
+        : null;
+      const installer = stableRelease?.assets?.find((asset) =>
+        asset.name === 'WinOptimizer-Setup.exe' && asset.state === 'uploaded');
       const url = installer?.browser_download_url || fallback;
+      if (versionBadge)
+        versionBadge.textContent = stableRelease?.tag_name || 'Stable —';
       links.forEach((link) => {
         link.href = url;
         link.removeAttribute('target');
         link.removeAttribute('rel');
       });
     } catch (error) {
+      if (versionBadge) versionBadge.textContent = 'Stable —';
       links.forEach((link) => { link.href = fallback; });
-      console.warn('Не удалось определить последний установщик WinOptimizer:', error);
+      console.warn('Не удалось определить последний стабильный установщик WinOptimizer:', error);
     }
   };
   resolveLatestInstaller();
