@@ -473,7 +473,7 @@
           <p class="section-sub">Стабильная версия для повседневного использования. Бета — для тестирования новых функций.</p>
         </div>
         <div class="download-cards">
-          <a class="download-card primary reveal" href="https://github.com/reikidod/WinOptimazer/releases/latest/download/WinOptimizer-Setup.exe" data-download-latest target="_blank" rel="noopener">
+          <a class="download-card primary reveal" href="https://github.com/reikidod/WinOptimazer/releases/latest/download/WinOptimizer-Setup.exe" data-download-latest data-download-asset="stable-installer" target="_blank" rel="noopener">
             <span class="dl-label">Stable</span>
             <span class="dl-title">Последняя версия</span>
             <span class="dl-desc">WinOptimizer-Setup.exe · прямое скачивание</span>
@@ -501,8 +501,8 @@
       <div class="container">
         <div class="section-head reveal">
           <p class="section-eyebrow">Статистика проекта</p>
-          <h2 class="section-title">Посещаемость сайта</h2>
-          <p class="section-sub">Просмотры страниц и анонимные сессии на самом сайте. Данные обновляются автоматически при открытии страниц.</p>
+          <h2 class="section-title">Активность сайта и загрузок</h2>
+          <p class="section-sub">Анонимные просмотры, вкладочные сессии, активные вкладки и нажатия на ссылку установщика. Значения не подменяются демонстрационными цифрами.</p>
         </div>
         <div class="site-stats-grid reveal">
           <article class="site-stat-card">
@@ -511,9 +511,14 @@
             <span class="site-stat-caption">Загруженные страницы</span>
           </article>
           <article class="site-stat-card">
-            <span class="site-stat-label">Сессии сегодня</span>
-            <strong id="siteStatsSessionsToday" class="site-stat-value">—</strong>
-            <span class="site-stat-caption">Отдельные вкладки за день</span>
+            <span class="site-stat-label">Активны сейчас</span>
+            <strong id="siteStatsOnline" class="site-stat-value">—</strong>
+            <span class="site-stat-caption">Вкладки с сигналом за 90 секунд</span>
+          </article>
+          <article class="site-stat-card">
+            <span class="site-stat-label">Начато загрузок сегодня</span>
+            <strong id="siteStatsDownloadsToday" class="site-stat-value">—</strong>
+            <span class="site-stat-caption">Нажатия на ссылку установщика</span>
           </article>
           <article class="site-stat-card">
             <span class="site-stat-label">Просмотры за 30 дней</span>
@@ -521,14 +526,19 @@
             <span class="site-stat-caption">Все страницы сайта</span>
           </article>
           <article class="site-stat-card">
-            <span class="site-stat-label">Сессии за 30 дней</span>
-            <strong id="siteStatsSessions30" class="site-stat-value">—</strong>
-            <span class="site-stat-caption">Уникальные сессии по дням</span>
+            <span class="site-stat-label">Вкладочные сессии сегодня</span>
+            <strong id="siteStatsSessionsToday" class="site-stat-value">—</strong>
+            <span class="site-stat-caption">Не равны количеству людей</span>
+          </article>
+          <article class="site-stat-card">
+            <span class="site-stat-label">Начато загрузок за 30 дней</span>
+            <strong id="siteStatsDownloads30" class="site-stat-value">—</strong>
+            <span class="site-stat-caption">Уникальные события клика</span>
           </article>
         </div>
         <div class="site-stats-chart-panel reveal">
           <div class="site-stats-chart-heading">
-            <h3>Активность за последние 7 дней</h3>
+            <h3>Просмотры за последние 7 дней</h3>
             <span id="siteStatsUpdated">Ожидаем данные…</span>
           </div>
           <div id="siteStatsChart" class="site-stats-chart" role="img" aria-label="График просмотров сайта за последние семь дней">
@@ -536,7 +546,7 @@
           </div>
         </div>
         <p id="siteStatsStatus" class="site-stats-status" role="status" aria-live="polite">Подключаем счётчик сайта…</p>
-        <p class="site-stats-privacy">Счётчик не сохраняет IP-адреса. Для подсчёта сессий используется случайный идентификатор вкладки, который хранится только до её закрытия; на сервере остаются дневные агрегированные значения.</p>
+        <p class="site-stats-privacy">Счётчик не сохраняет IP-адреса, user-agent, адреса посещённых страниц или данные устройства. Онлайн-показатель — приблизительное число активных вкладок с heartbeat за последние 90 секунд, а не число уникальных людей. Загрузки учитываются как нажатия на ссылку установщика; завершение передачи файла GitHub не подтверждает. Случайные идентификаторы используются только для ограничения повторного учёта и удаляются по сроку хранения.</p>
       </div>
     </section>
   </main>
