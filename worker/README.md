@@ -29,6 +29,8 @@ The migration adds `downloads` to `site_daily_stats`, plus `site_active_sessions
 
 A per-tab heartbeat write is throttled to one update every 15 seconds, and download events are idempotent by event UUID. These controls are not a complete anti-bot/rate-limiting system. Configure a Cloudflare rate-limiting rule for the public POST endpoints before treating the public counters as abuse-resistant.
 
+For a repository-driven deployment, add the GitHub Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then run **Actions → Site Statistics Worker → Run workflow** on `main`. The manual deployment job runs tests first, applies pending D1 migrations, and then deploys the Worker. Normal pushes only run tests; they do not deploy Worker code.
+
 ## API
 
 - `GET /health` — health check.
