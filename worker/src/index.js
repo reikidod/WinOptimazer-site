@@ -229,7 +229,7 @@ async function readStatistics(url, env) {
 
 async function handle(request, env) {
   const url = new URL(request.url);
-  const path = url.pathname.replace(/\\/+$/, "") || "/";
+  const path = url.pathname.replace(/\/+$/, "") || "/";
 
   if (!originAllowed(request, env))
     return fail("Origin not allowed", 403);
