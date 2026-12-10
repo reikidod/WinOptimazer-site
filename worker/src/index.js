@@ -63,21 +63,61 @@ async function hashSession(day, sessionId) {
   return Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, "0")).join("");
 }
 
+async function readBodyText(request, maxBytes = 1024) {
+  const declaredLength = Number(request.headers.get("Content-Length") || 0);
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    const error = new Error("Request body too large");
+    error.status = 413;
+    throw error;
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+
+  const chunks = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      try { await reader.cancel(); } catch { /* the request may already be closed */ }
+      const error = new Error("Request body too large");
+      error.status = 413;
+      throw error;
+    }
+    chunks.push(value);
+  }
+
+  const body = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(body);
+}
+
 async function readBody(request) {
-  const length = Number(request.headers.get("Content-Length") || 0);
-  if (length > 1024) throw new Error("Request body too large");
-  return request.json();
+  const text = await readBodyText(request);
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error("Invalid JSON body");
+  }
 }
 
 async function readJsonBody(request) {
   const contentType = request.headers.get("Content-Type") || "";
-  if (!contentType.toLowerCase().includes("application/json"))
+  if (!contentType.toLowerCase().startsWith("application/json"))
     return { error: fail("Content-Type must be application/json", 415) };
 
   try {
     return { input: await readBody(request) };
-  } catch {
-    return { error: fail("Invalid JSON body") };
+  } catch (error) {
+    return error?.status === 413
+      ? { error: fail("Request body too large", 413) }
+      : { error: fail("Invalid JSON body") };
   }
 }
 
@@ -151,16 +191,16 @@ async function recordHeartbeat(request, env) {
 
 async function readDownloadBody(request) {
   const contentType = request.headers.get("Content-Type") || "";
-  if (contentType.toLowerCase().includes("application/json"))
+  if (contentType.toLowerCase().startsWith("application/json"))
     return readJsonBody(request);
 
   if (contentType.toLowerCase().startsWith("text/plain")) {
     try {
-      const text = await request.text();
-      if (text.length > 1024) return { error: fail("Request body too large", 413) };
-      return { input: JSON.parse(text) };
-    } catch {
-      return { error: fail("Invalid JSON body") };
+      return { input: JSON.parse(await readBodyText(request)) };
+    } catch (error) {
+      return error?.status === 413
+        ? { error: fail("Request body too large", 413) }
+        : { error: fail("Invalid JSON body") };
     }
   }
 
