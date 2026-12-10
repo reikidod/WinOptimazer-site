@@ -383,8 +383,9 @@ async function readDownloadSeries(url, env) {
   const hourly = period === "24h";
   const bucketSeconds = hourly ? 60 * 60 : 24 * 60 * 60;
   const count = hourly ? 24 : period === "7d" ? 7 : 30;
-  const currentBucket = Math.floor(now / bucketSeconds) * bucketSeconds;
-  const firstBucket = currentBucket - (count - 1) * bucketSeconds;
+  const firstBucket = hourly
+    ? now - count * bucketSeconds
+    : Math.floor(now / bucketSeconds) * bucketSeconds - (count - 1) * bucketSeconds;
   const rows = await env.DB.prepare(
     "SELECT captured_at, asset_kind, delta FROM github_download_snapshots " +
     "WHERE captured_at >= ? AND captured_at <= ? ORDER BY captured_at ASC"
@@ -393,12 +394,15 @@ async function readDownloadSeries(url, env) {
   const buckets = new Map();
   for (let index = 0; index < count; index++) {
     const bucket = firstBucket + index * bucketSeconds;
-    buckets.set(bucket, { bucket, installer: 0, portable: 0, downloads: 0 });
+    buckets.set(index, { bucket, installer: 0, portable: 0, downloads: 0 });
   }
 
   for (const row of rows.results || []) {
-    const bucket = Math.floor(Number(row.captured_at) / bucketSeconds) * bucketSeconds;
-    const target = buckets.get(bucket);
+    const bucketIndex = hourly
+      ? Math.floor((Number(row.captured_at) - firstBucket) / bucketSeconds)
+      : Math.floor(Number(row.captured_at) / bucketSeconds) -
+        Math.floor(firstBucket / bucketSeconds);
+    const target = buckets.get(bucketIndex);
     if (!target) continue;
     const delta = Math.max(0, Number(row.delta) || 0);
     if (row.asset_kind === "installer") target.installer += delta;
