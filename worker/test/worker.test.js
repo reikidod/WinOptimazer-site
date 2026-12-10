@@ -423,6 +423,32 @@ test("scheduled GitHub sync records real installer and portable download deltas 
   }
 });
 
+test("visit endpoint enforces streamed body size limits", async () => {
+  const request = new Request("https://stats.example.test/v1/site/visit", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: "x".repeat(2_000) })
+  });
+  const DB = new FakeD1();
+  const response = await worker.fetch(request, { ...env, DB });
+
+  assert.equal(response.status, 413);
+  assert.equal(DB.stats.size, 0);
+});
+
+test("download beacon enforces streamed body size limits", async () => {
+  const request = new Request("https://stats.example.test/v1/site/download", {
+    method: "POST",
+    headers: { Origin: origin, "Content-Type": "text/plain;charset=UTF-8" },
+    body: JSON.stringify({ eventId: "90bd0d8e-8c16-4d3d-9f31-9d0f1e4ccfd6", asset: "stable-installer", padding: "x".repeat(2_000) })
+  });
+  const DB = new FakeD1();
+  const response = await worker.fetch(request, { ...env, DB });
+
+  assert.equal(response.status, 413);
+  assert.equal(DB.downloadEvents.size, 0);
+});
+
 test("download analytics rejects unsupported periods", async () => {
   const response = await worker.fetch(
     new Request("https://stats.example.test/v1/site/downloads?period=all", { headers: { Origin: origin } }),
