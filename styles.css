@@ -1718,3 +1718,61 @@ html.theme-transitioning body *::after {
     animation: none !important;
   }
 }
+
+
+/* GitHub release download analytics */
+.site-stats-chart-panel { overflow-x: auto; }
+.site-stats-period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.site-stats-period button {
+  min-height: 34px;
+  padding: 7px 13px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: .78rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color .18s ease, color .18s ease, border-color .18s ease;
+}
+.site-stats-period button:hover,
+.site-stats-period button.active {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.site-stats-release-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--text-primary);
+  font-size: .82rem;
+  text-align: left;
+}
+.site-stats-release-table th,
+.site-stats-release-table td {
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+.site-stats-release-table th {
+  color: var(--text-secondary);
+  font-size: .74rem;
+  font-weight: 700;
+}
+.site-stats-release-table td:not(:first-child),
+.site-stats-release-table th:not(:first-child) {
+  text-align: right;
+}
+.site-stats-release-table tbody tr:last-child td { border-bottom: 0; }
+@media (max-width: 560px) {
+  .site-stats-release-table { font-size: .72rem; }
+  .site-stats-release-table th,
+  .site-stats-release-table td { padding: 9px 6px; }
+  .site-stats-period { gap: 6px; }
+}
