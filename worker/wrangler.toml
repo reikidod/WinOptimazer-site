@@ -11,3 +11,6 @@ binding = "DB"
 database_name = "winoptimizer-theme-sync"
 database_id = "b43456e8-f342-45bd-b90b-81f60d603d87"
 migrations_dir = "migrations"
+
+[triggers]
+crons = ["0 * * * *"]
