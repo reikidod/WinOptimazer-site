@@ -11,6 +11,8 @@ class FakeD1 {
     this.stats = new Map();
     this.active = new Map();
     this.downloadEvents = new Map();
+    this.releaseAssets = new Map();
+    this.downloadSnapshots = [];
   }
 
   prepare(sql) {
@@ -41,9 +43,54 @@ class FakeD1 {
           return { meta: { changes: 1 } };
         }
 
+        if (sql.startsWith("INSERT INTO github_release_asset_state")) {
+          const [assetId, tagName, publishedAt, assetName, assetKind, downloadCount, updatedAt] = values;
+          database.releaseAssets.set(Number(assetId), {
+            asset_id: Number(assetId),
+            tag_name: tagName,
+            published_at: publishedAt,
+            asset_name: assetName,
+            asset_kind: assetKind,
+            download_count: Number(downloadCount),
+            updated_at: Number(updatedAt)
+          });
+          return { meta: { changes: 1 } };
+        }
+
+        if (sql.startsWith("INSERT INTO github_download_snapshots")) {
+          const [capturedAt, assetId, tagName, assetKind, delta, cumulative] = values;
+          database.downloadSnapshots.push({
+            captured_at: Number(capturedAt),
+            asset_id: Number(assetId),
+            tag_name: tagName,
+            asset_kind: assetKind,
+            delta: Number(delta),
+            cumulative: Number(cumulative)
+          });
+          return { meta: { changes: 1 } };
+        }
+
+        if (sql.startsWith("DELETE FROM github_download_snapshots")) {
+          const [minimumTime] = values;
+          database.downloadSnapshots = database.downloadSnapshots.filter(row => row.captured_at >= minimumTime);
+          return { meta: { changes: 0 } };
+        }
+
+        if (sql.startsWith("INSERT INTO site_daily_stats") && sql.includes("github_downloads")) {
+          const [day, downloads] = values;
+          const row = database.stats.get(day) || {
+            day, views: 0, sessions: 0, downloads: 0, github_downloads: 0
+          };
+          row.github_downloads += Number(downloads);
+          database.stats.set(day, row);
+          return { meta: { changes: 1 } };
+        }
+
         if (sql.startsWith("INSERT INTO site_daily_stats")) {
           const [day, sessions] = values;
-          const row = database.stats.get(day) || { day, views: 0, sessions: 0, downloads: 0 };
+          const row = database.stats.get(day) || {
+            day, views: 0, sessions: 0, downloads: 0, github_downloads: 0
+          };
           row.views += 1;
           row.sessions += Number(sessions);
           database.stats.set(day, row);
@@ -90,7 +137,7 @@ class FakeD1 {
         throw new Error("Unexpected SQL in test: " + sql);
       },
       async all() {
-        if (sql.startsWith("SELECT day, views, sessions, downloads FROM site_daily_stats")) {
+        if (sql.startsWith("SELECT day, views, sessions, downloads, github_downloads FROM site_daily_stats")) {
           const [startDay] = values;
           return {
             results: [...database.stats.values()]
@@ -99,9 +146,47 @@ class FakeD1 {
           };
         }
 
+        if (sql.startsWith("SELECT captured_at, asset_kind, delta FROM github_download_snapshots")) {
+          const [startAt, endAt] = values;
+          return {
+            results: database.downloadSnapshots
+              .filter(row => row.captured_at >= startAt && row.captured_at <= endAt)
+              .sort((a, b) => a.captured_at - b.captured_at)
+          };
+        }
+
+        if (sql.startsWith("SELECT tag_name, published_at, asset_kind, SUM(download_count) AS downloads FROM github_release_asset_state")) {
+          const grouped = new Map();
+          for (const asset of database.releaseAssets.values()) {
+            const key = asset.tag_name + "|" + (asset.published_at || "") + "|" + asset.asset_kind;
+            const row = grouped.get(key) || {
+              tag_name: asset.tag_name,
+              published_at: asset.published_at,
+              asset_kind: asset.asset_kind,
+              downloads: 0
+            };
+            row.downloads += asset.download_count;
+            grouped.set(key, row);
+          }
+          return { results: [...grouped.values()] };
+        }
+
         throw new Error("Unexpected SQL in test: " + sql);
       },
       async first() {
+        if (sql.startsWith("SELECT download_count FROM github_release_asset_state")) {
+          const [assetId] = values;
+          const asset = database.releaseAssets.get(Number(assetId));
+          return asset ? { download_count: asset.download_count } : null;
+        }
+
+        if (sql.startsWith("SELECT COALESCE(SUM(download_count), 0) AS downloads FROM github_release_asset_state")) {
+          return {
+            downloads: [...database.releaseAssets.values()]
+              .reduce((sum, asset) => sum + asset.download_count, 0)
+          };
+        }
+
         if (sql.startsWith("SELECT COUNT(*) AS active FROM site_active_sessions")) {
           const [minimumTime] = values;
           return {
@@ -213,6 +298,7 @@ test("one tab session counts once per day while each page load counts as a view"
   assert.equal(payload.totals.views, 3);
   assert.equal(payload.totals.sessions, 2);
   assert.equal(payload.today.downloads, 0);
+  assert.equal(payload.today.downloadClicks, 0);
   assert.equal(payload.activeNow, 0);
   assert.equal(payload.daily.length, 7);
 });
@@ -255,8 +341,10 @@ test("download events count once per idempotency key and reject unknown assets",
 
   const stats = await worker.fetch(statsRequest(7), { ...env, DB });
   const data = await stats.json();
-  assert.equal(data.today.downloads, 2);
-  assert.equal(data.totals.downloads, 2);
+  assert.equal(data.today.downloads, 0);
+  assert.equal(data.today.downloadClicks, 2);
+  assert.equal(data.totals.downloads, 0);
+  assert.equal(data.totals.downloadClicks, 2);
 });
 
 test("statistics endpoints are unavailable without the D1 binding", async () => {
@@ -266,4 +354,92 @@ test("statistics endpoints are unavailable without the D1 binding", async () => 
   }), env);
   assert.equal(stats.status, 503);
   assert.equal(heartbeat.status, 503);
+
+test("scheduled GitHub sync records real installer and portable download deltas once", async () => {
+  const DB = new FakeD1();
+  const originalFetch = globalThis.fetch;
+  const releases = [{
+    tag_name: "v1.2.3",
+    published_at: "2026-12-01T10:00:00Z",
+    draft: false,
+    assets: [
+      { id: 101, name: "WinOptimizer-Setup.exe", state: "uploaded", download_count: 10 },
+      { id: 102, name: "WinOptimizer-win-x64.zip", state: "uploaded", download_count: 4 },
+      { id: 103, name: "checksums.txt", state: "uploaded", download_count: 99 }
+    ]
+  }];
+
+  globalThis.fetch = async (url, options) => {
+    assert.match(String(url), /api\.github\.com\/repos\/reikidod\/WinOptimazer\/releases/);
+    assert.equal(options.headers.Accept, "application/vnd.github+json");
+    return new Response(JSON.stringify(releases), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    });
+  };
+
+  try {
+    await worker.scheduled({ scheduledTime: Date.now() }, { ...env, DB });
+    assert.equal(DB.releaseAssets.size, 2);
+    assert.equal(DB.downloadSnapshots.length, 2);
+    assert.equal(DB.downloadSnapshots.reduce((sum, row) => sum + row.delta, 0), 0);
+
+    releases[0].assets[0].download_count = 13;
+    releases[0].assets[1].download_count = 6;
+    await worker.scheduled({ scheduledTime: Date.now() }, { ...env, DB });
+    await worker.scheduled({ scheduledTime: Date.now() }, { ...env, DB });
+
+    const daily = [...DB.stats.values()];
+    assert.equal(daily.reduce((sum, row) => sum + row.github_downloads, 0), 5);
+    assert.equal(DB.downloadSnapshots.reduce((sum, row) => sum + row.delta, 0), 5);
+
+    const statsResponse = await worker.fetch(statsRequest(30), { ...env, DB });
+    const stats = await statsResponse.json();
+    assert.equal(stats.today.downloads, 5);
+    assert.equal(stats.totals.downloads, 5);
+    assert.equal(stats.totals.lifetimeDownloads, 19);
+
+    const releaseResponse = await worker.fetch(
+      new Request("https://stats.example.test/v1/site/releases", { headers: { Origin: origin } }),
+      { ...env, DB }
+    );
+    const releaseStats = await releaseResponse.json();
+    assert.equal(releaseStats.totals.installer, 13);
+    assert.equal(releaseStats.totals.portable, 6);
+    assert.equal(releaseStats.releases[0].total, 19);
+
+    const seriesResponse = await worker.fetch(
+      new Request("https://stats.example.test/v1/site/downloads?period=24h", { headers: { Origin: origin } }),
+      { ...env, DB }
+    );
+    const series = await seriesResponse.json();
+    assert.equal(series.total, 5);
+    assert.equal(series.installer, 3);
+    assert.equal(series.portable, 2);
+    assert.equal(series.series.length, 24);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("download analytics rejects unsupported periods", async () => {
+  const response = await worker.fetch(
+    new Request("https://stats.example.test/v1/site/downloads?period=all", { headers: { Origin: origin } }),
+    { ...env, DB: new FakeD1() }
+  );
+  assert.equal(response.status, 400);
+});
+
+test("GitHub release API errors do not create a partial snapshot", async () => {
+  const DB = new FakeD1();
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response("rate limited", { status: 403 });
+  try {
+    await assert.rejects(() => worker.scheduled({ scheduledTime: Date.now() }, { ...env, DB }));
+    assert.equal(DB.releaseAssets.size, 0);
+    assert.equal(DB.downloadSnapshots.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 });
