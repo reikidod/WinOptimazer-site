@@ -354,6 +354,7 @@ test("statistics endpoints are unavailable without the D1 binding", async () => 
   }), env);
   assert.equal(stats.status, 503);
   assert.equal(heartbeat.status, 503);
+});
 
 test("scheduled GitHub sync records real installer and portable download deltas once", async () => {
   const DB = new FakeD1();
@@ -441,5 +442,4 @@ test("GitHub release API errors do not create a partial snapshot", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
-});
 });
