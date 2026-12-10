@@ -136,6 +136,17 @@ function statsRequest(days = 30) {
   });
 }
 
+function beaconDownloadRequest(payload) {
+  return new Request("https://stats.example.test/v1/site/download", {
+    method: "POST",
+    headers: {
+      Origin: origin,
+      "Content-Type": "text/plain;charset=UTF-8"
+    },
+    body: JSON.stringify(payload)
+  });
+}
+
 test("health endpoint reports the site statistics service", async () => {
   const response = await worker.fetch(
     new Request("https://stats.example.test/health"),
@@ -226,7 +237,7 @@ test("download events count once per idempotency key and reject unknown assets",
   const eventId = "90bd0d8e-8c16-4d3d-9f31-9d0f1e4ccfd6";
   const payload = { eventId, asset: "stable-installer" };
 
-  const first = await worker.fetch(postJson("/v1/site/download", payload), { ...env, DB });
+  const first = await worker.fetch(beaconDownloadRequest(payload), { ...env, DB });
   const duplicate = await worker.fetch(postJson("/v1/site/download", payload), { ...env, DB });
   const other = await worker.fetch(postJson("/v1/site/download", {
     eventId: "a0bd0d8e-8c16-4d3d-9f31-9d0f1e4ccfd6",
