@@ -3,25 +3,26 @@
   const SESSION_KEY = "winoptimizer.siteStats.tabSession.v1";
   const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+  const createUuid = () => {
+    if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+    return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" +
+      hex.slice(16, 20) + "-" + hex.slice(20);
+  };
+
   const getSessionId = () => {
     try {
       const saved = sessionStorage.getItem(SESSION_KEY);
       if (saved && uuidPattern.test(saved)) return saved;
-
-      const value = (() => {
-        if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
-        bytes[6] = (bytes[6] & 0x0f) | 0x40;
-        bytes[8] = (bytes[8] & 0x3f) | 0x80;
-        const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-        return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" +
-          hex.slice(16, 20) + "-" + hex.slice(20);
-      })();
-
+      const value = createUuid();
       sessionStorage.setItem(SESSION_KEY, value);
       return value;
     } catch {
-      return typeof crypto.randomUUID === "function" ? crypto.randomUUID() : null;
+      try { return createUuid(); }
+      catch { return null; }
     }
   };
 
@@ -31,24 +32,55 @@
     if (element) element.textContent = value;
   };
 
-  const trackPageView = async () => {
-    const sessionId = getSessionId();
-    if (!sessionId) throw new Error("Не удалось создать идентификатор сессии.");
-
-    const response = await fetch(API + "/v1/site/visit", {
+  const postJson = async (path, payload, keepalive = false) => {
+    const response = await fetch(API + path, {
       method: "POST",
       mode: "cors",
       credentials: "omit",
       referrerPolicy: "no-referrer",
-      keepalive: true,
+      keepalive,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId })
+      body: JSON.stringify(payload)
     });
 
     if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || "HTTP " + response.status);
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || "HTTP " + response.status);
     }
+    return response.json().catch(() => ({}));
+  };
+
+  const trackPageView = async () => {
+    const sessionId = getSessionId();
+    if (!sessionId) throw new Error("Не удалось создать идентификатор сессии.");
+    await postJson("/v1/site/visit", { sessionId }, true);
+  };
+
+  const sendHeartbeat = async () => {
+    if (document.visibilityState !== "visible") return;
+    const sessionId = getSessionId();
+    if (!sessionId) return;
+
+    const data = await postJson("/v1/site/heartbeat", { sessionId }, true);
+    if (typeof data.activeNow === "number")
+      setText("siteStatsOnline", numberFormat.format(data.activeNow));
+  };
+
+  const trackDownloadClicks = () => {
+    document.querySelectorAll("[data-download-asset]").forEach(link => {
+      link.addEventListener("click", () => {
+        const asset = link.getAttribute("data-download-asset");
+        if (!asset) return;
+
+        // This records a download start (a click), not a confirmed completed file transfer.
+        void postJson("/v1/site/download", {
+          eventId: createUuid(),
+          asset
+        }, true).catch(() => {
+          // Analytics must never interfere with the actual GitHub download.
+        });
+      }, { capture: true });
+    });
   };
 
   const renderChart = (rows) => {
@@ -79,7 +111,9 @@
       const label = document.createElement("span");
       label.className = "site-stats-bar-label";
       const date = new Date(row.day + "T00:00:00Z");
-      label.textContent = new Intl.DateTimeFormat("ru-RU", { day: "2-digit", month: "2-digit", timeZone: "UTC" }).format(date);
+      label.textContent = new Intl.DateTimeFormat("ru-RU", {
+        day: "2-digit", month: "2-digit", timeZone: "UTC"
+      }).format(date);
 
       column.append(value, track, label);
       root.append(column);
@@ -104,21 +138,28 @@
     const data = await response.json();
     setText("siteStatsViewsToday", numberFormat.format(data.today?.views || 0));
     setText("siteStatsSessionsToday", numberFormat.format(data.today?.sessions || 0));
+    setText("siteStatsDownloadsToday", numberFormat.format(data.today?.downloads || 0));
     setText("siteStatsViews30", numberFormat.format(data.totals?.views || 0));
-    setText("siteStatsSessions30", numberFormat.format(data.totals?.sessions || 0));
+    setText("siteStatsDownloads30", numberFormat.format(data.totals?.downloads || 0));
+    setText("siteStatsOnline", numberFormat.format(data.activeNow || 0));
     renderChart((data.daily || []).slice(-7));
     setText("siteStatsUpdated", "Обновлено: " + new Intl.DateTimeFormat("ru-RU", {
       hour: "2-digit", minute: "2-digit"
     }).format(new Date()));
-    setText("siteStatsStatus", "Счётчик работает. Значения обновляются при посещении страниц сайта.");
+    setText("siteStatsStatus", "Счётчик работает. Онлайн-показатель обновляется по сигналам активных вкладок.");
   };
 
   const initialize = async () => {
+    trackDownloadClicks();
+
+    const results = await Promise.allSettled([trackPageView(), sendHeartbeat()]);
+    if (results.some(result => result.status === "rejected")) {
+      setText("siteStatsStatus", "Часть статистики временно недоступна. Работа сайта и загрузок не затронута.");
+    }
+
     try {
-      await trackPageView();
-      if (document.getElementById("siteStatsChart"))
-        await loadStatistics();
-    } catch (error) {
+      await loadStatistics();
+    } catch {
       setText("siteStatsStatus", "Статистика временно недоступна. Данные сайта не затронуты; попробуйте обновить страницу позже.");
       const chart = document.getElementById("siteStatsChart");
       if (chart) {
@@ -128,8 +169,18 @@
         message.textContent = "Не удалось загрузить статистику.";
         chart.append(message);
       }
-      // The counter is non-critical: a stats outage must never affect navigation or page content.
     }
+
+    // Tabs send a lightweight heartbeat only while visible. The server expires them after 90 seconds.
+    window.setInterval(() => {
+      if (document.visibilityState === "visible")
+        void sendHeartbeat().catch(() => {});
+    }, 30_000);
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible")
+        void sendHeartbeat().catch(() => {});
+    });
   };
 
   void initialize();
