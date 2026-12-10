@@ -22,7 +22,9 @@ function allowedOrigins(env) {
 
 function originAllowed(request, env) {
   const origin = request.headers.get("Origin");
-  return !origin || allowedOrigins(env).includes(origin);
+  if (!origin)
+    return request.method === "GET" && new URL(request.url).pathname === "/health";
+  return allowedOrigins(env).includes(origin);
 }
 
 function cors(request, env) {
