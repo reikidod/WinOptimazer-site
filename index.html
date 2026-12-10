@@ -517,9 +517,9 @@
             <span class="site-stat-caption">Вкладки с сигналом за 90 секунд</span>
           </article>
           <article class="site-stat-card">
-            <span class="site-stat-label">Начато загрузок сегодня</span>
+            <span class="site-stat-label">Фактических загрузок сегодня</span>
             <strong id="siteStatsDownloadsToday" class="site-stat-value">—</strong>
-            <span class="site-stat-caption">Нажатия на ссылку установщика</span>
+            <span class="site-stat-caption">Подтверждённые счётчики GitHub Releases</span>
           </article>
           <article class="site-stat-card">
             <span class="site-stat-label">Просмотры за 30 дней</span>
@@ -532,9 +532,9 @@
             <span class="site-stat-caption">Не равны количеству людей</span>
           </article>
           <article class="site-stat-card">
-            <span class="site-stat-label">Начато загрузок за 30 дней</span>
+            <span class="site-stat-label">Фактических загрузок за 30 дней</span>
             <strong id="siteStatsDownloads30" class="site-stat-value">—</strong>
-            <span class="site-stat-caption">Уникальные события клика</span>
+            <span class="site-stat-caption">По счётчикам опубликованных файлов</span>
           </article>
         </div>
         <div class="site-stats-chart-panel reveal">
@@ -548,14 +548,29 @@
         </div>
         <div class="site-stats-chart-panel reveal">
           <div class="site-stats-chart-heading">
-            <h3>Начала загрузок за последние 7 дней</h3>
+            <h3>Фактические загрузки файлов</h3>
+            <span>В выбранном периоде: <strong id="siteStatsDownloadsPeriodTotal">—</strong></span>
           </div>
-          <div id="siteStatsDownloadsChart" class="site-stats-chart" role="img" aria-label="График нажатий на ссылку установщика за последние семь дней">
+          <div class="site-stats-period" role="group" aria-label="Период статистики загрузок">
+            <button type="button" data-download-period="24h" aria-pressed="false">24 часа</button>
+            <button type="button" data-download-period="7d" class="active" aria-pressed="true">7 дней</button>
+            <button type="button" data-download-period="30d" aria-pressed="false">30 дней</button>
+          </div>
+          <div id="siteStatsDownloadsChart" class="site-stats-chart" role="img" aria-label="График фактических загрузок установщика и портативной версии из GitHub Releases">
             <p class="site-stats-loading">Загружаем статистику…</p>
           </div>
         </div>
+        <div class="site-stats-chart-panel reveal">
+          <div class="site-stats-chart-heading">
+            <h3>Загрузки по версиям</h3>
+            <span>Всего по GitHub: <strong id="siteStatsLifetimeDownloads">—</strong></span>
+          </div>
+          <div id="siteStatsReleases">
+            <p class="site-stats-loading">Загружаем статистику релизов…</p>
+          </div>
+        </div>
         <p id="siteStatsStatus" class="site-stats-status" role="status" aria-live="polite">Подключаем счётчик сайта…</p>
-        <p class="site-stats-privacy">Счётчик не сохраняет IP-адреса, user-agent, адреса посещённых страниц или данные устройства. Онлайн-показатель — приблизительное число активных вкладок с heartbeat за последние 90 секунд, а не число уникальных людей. Загрузки учитываются как нажатия на ссылку установщика; завершение передачи файла GitHub не подтверждает. Случайные идентификаторы используются только для ограничения повторного учёта и удаляются по сроку хранения.</p>
+        <p class="site-stats-privacy">Фактические загрузки берутся из счётчиков download_count GitHub Releases отдельно для установщика и портативного ZIP. Снимки счётчиков собираются раз в час; история за 24 часа, 7 и 30 дней начинает накапливаться после включения сборщика и не восстанавливается задним числом. Общий счётчик по версиям показывает накопленное значение GitHub. Нажатия на ссылку учитываются отдельно и не выдаются за завершённые загрузки. Счётчик сайта не сохраняет IP-адреса, user-agent, адреса посещённых страниц или данные устройства. Онлайн-показатель — приблизительное число активных вкладок, а не число уникальных людей.</p>
       </div>
     </section>
   </main>
@@ -577,6 +592,6 @@
   </footer>
 
   <script src="script.js?v=20261210-release-sync-1"></script>
-  <script src="site-stats.js?v=20261210-analytics-4"></script>
+  <script src="site-stats.js?v=20261210-github-downloads-1"></script>
 </body>
 </html>
