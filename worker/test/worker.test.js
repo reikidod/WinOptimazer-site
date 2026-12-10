@@ -159,16 +159,19 @@ test("CORS only grants the configured website origin", async () => {
   const allowed = await worker.fetch(statsRequest(), { ...env, DB: new FakeD1() });
   assert.equal(allowed.headers.get("access-control-allow-origin"), origin);
 
-  const denied = await worker.fetch(statsRequest(), {
-    ...env,
-    DB: new FakeD1(),
-    ALLOWED_ORIGINS: origin
-  });
   const deniedRequest = new Request("https://stats.example.test/v1/site/stats", {
     headers: { Origin: "https://attacker.example" }
   });
   const deniedResponse = await worker.fetch(deniedRequest, { ...env, DB: new FakeD1() });
   assert.equal(deniedResponse.status, 403);
+
+  const noOriginRequest = new Request("https://stats.example.test/v1/site/visit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId: "90bd0d8e-8c16-4d3d-9f31-9d0f1e4ccfd6" })
+  });
+  const noOriginResponse = await worker.fetch(noOriginRequest, { ...env, DB: new FakeD1() });
+  assert.equal(noOriginResponse.status, 403);
 });
 
 test("visit endpoint rejects invalid session identifiers", async () => {
