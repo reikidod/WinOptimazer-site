@@ -28,7 +28,14 @@ npx wrangler deploy
 
 The migrations add the site-statistics tables, separate link-click counts, and the GitHub release asset state/snapshot tables. Migration `0004_github_release_downloads.sql` adds the actual-download aggregate without dropping or modifying the earlier theme-pairing tables. Apply migrations only after confirming the Worker is configured for the intended D1 database.
 
-A per-tab heartbeat write is throttled to one update every 15 seconds, and download events are idempotent by event UUID. These controls are not a complete anti-bot/rate-limiting system. Configure a Cloudflare rate-limiting rule for the public POST endpoints before treating page-view counters as abuse-resistant. The hourly scheduled Worker reads public GitHub Releases API data; set the optional `GITHUB_TOKEN` Worker secret to use an authenticated API quota.
+All request bodies are capped at 1 KiB while streaming, not just by trusting the optional `Content-Length` header. Browser POST requests without an allowed `Origin` are rejected. A per-tab heartbeat write is throttled to one update every 15 seconds, and download events are idempotent by event UUID.
+
+CORS is not authentication: non-browser clients can forge an `Origin` header or generate new UUIDs. Before treating page-view counters as abuse-resistant, configure a Cloudflare edge rate-limiting rule for `api.winoptimizer.com`:
+- Match `POST` requests under `/v1/site/*`.
+- Suggested starting threshold: 60 requests per 60 seconds per source IP.
+- Action: block for 60 seconds; tune after observing legitimate traffic.
+
+This edge rule uses the source IP for rate limiting, but the Worker does not persist IP addresses in D1. The hourly scheduled Worker reads public GitHub Releases API data; set the optional `GITHUB_TOKEN` Worker secret to use an authenticated API quota.
 
 For a repository-driven deployment, add the GitHub Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then run **Actions → Site Statistics Worker → Run workflow** on `main`. The manual deployment job runs tests first, applies pending D1 migrations, and then deploys the Worker. Normal pushes only run tests; they do not deploy Worker code.
 
@@ -50,4 +57,4 @@ Browser POST requests are restricted to configured website origins. Statistics a
 npm test
 ```
 
-Tests use Node's built-in test runner and an in-memory D1 substitute; they cover hourly GitHub polling, baseline handling, delta de-duplication, period series, release breakdown and API failures. No third-party packages are required.
+Tests use Node's built-in test runner and an in-memory D1 substitute; they cover hourly GitHub polling, baseline handling, delta de-duplication, period series, release breakdown, oversized streamed payloads and API failures. No third-party packages are required.
