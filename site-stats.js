@@ -173,8 +173,9 @@
 
     // Tabs send a lightweight heartbeat only while visible. The server expires them after 90 seconds.
     window.setInterval(() => {
-      if (document.visibilityState === "visible")
-        void sendHeartbeat().catch(() => {});
+      if (document.visibilityState !== "visible") return;
+      void sendHeartbeat().catch(() => {});
+      void loadStatistics().catch(() => {});
     }, 30_000);
 
     document.addEventListener("visibilitychange", () => {
