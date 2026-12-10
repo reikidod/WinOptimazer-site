@@ -1,34 +1,43 @@
 # WinOptimizer site statistics
 
-This Worker provides a small, privacy-conscious counter for the public GitHub Pages site. It is not connected to the desktop app and does not synchronize themes or device identities.
+This Cloudflare Worker provides a privacy-conscious counter for the public website. It is not connected to the desktop app and does not synchronize themes or device identities.
 
 ## What is counted
 
 - **Page views** — each page load on the site where `site-stats.js` is installed.
-- **Sessions** — one tab session per UTC day. Opening another tab creates a separate session.
-- **Daily totals** — aggregated in D1 and displayed on the site's “Посещаемость сайта” section for today, the last 30 days and a seven-day chart.
+- **Tab sessions** — one random tab session per UTC day. Opening another tab creates a separate session; this is not a count of people.
+- **Active tabs** — a heartbeat is sent every 30 seconds while a tab is visible. A tab is considered active for 90 seconds after its last heartbeat.
+- **Download starts** — clicks on the public stable installer link. This measures a click/start request, not a confirmed completed file transfer; GitHub does not report completion back to this Worker.
+- **Daily aggregates** — page views, tab sessions and download starts are stored in D1. The seven-day chart currently displays page views.
 
-The browser creates a random UUID in `sessionStorage`; it is removed when the tab is closed. The Worker stores only a SHA-256 hash of that identifier for the current UTC day. Old session hashes are deleted on the next visit after a day change. IP addresses, user agents, URLs, device IDs, email addresses and account credentials are not stored by this application. Daily aggregate counts are retained.
+The browser creates random UUIDs. The Worker stores only a SHA-256 hash of a tab session for daily deduplication and a short-lived hash for online presence. Download event UUIDs are retained for 30 days only to make repeated delivery of the same event idempotent. IP addresses, user agents, URLs, device IDs, email addresses and account credentials are not stored by this application. Daily aggregate counts are retained.
+
+The online figure is an approximate number of active browser tabs, not a count of unique visitors or authenticated users. Download figures count link activations, not successful file completions.
 
 ## Cloudflare configuration
 
-The Worker uses the existing D1 database `winoptimizer-theme-sync`, binding `DB`, and the allowed origins `https://winoptimizer.com`, `https://www.winoptimizer.com` and `https://reikidod.github.io`. No API key or paid Cloudflare feature is required.
+The Worker uses the existing D1 database `winoptimizer-theme-sync`, binding `DB`, and the allowed origins `https://winoptimizer.com`, `https://www.winoptimizer.com` and `https://reikidod.github.io`.
 
-After the updated Worker code is deployed, apply the additional migration from the `worker` directory:
+Deploy the Worker from the `worker` directory after reviewing the diff:
 
-```powershell
+```sh
+npx wrangler deploy
 npx wrangler d1 migrations apply winoptimizer-theme-sync --remote
 ```
 
-The migration adds `site_daily_stats` and `site_daily_sessions`. It does not drop or modify the earlier tables. Old theme-pairing tables remain untouched and are no longer exposed by the Worker.
+The migration adds `downloads` to `site_daily_stats`, plus `site_active_sessions` and `site_download_events`. It does not drop or modify the earlier theme-pairing tables. Apply migrations only after confirming the Worker is configured for the intended D1 database.
+
+A per-tab heartbeat write is throttled to one update every 15 seconds, and download events are idempotent by event UUID. These controls are not a complete anti-bot/rate-limiting system. Configure a Cloudflare rate-limiting rule for the public POST endpoints before treating the public counters as abuse-resistant.
 
 ## API
 
 - `GET /health` — health check.
-- `POST /v1/site/visit` — body: `{ "sessionId": "<uuid>" }`; increments page views and increments sessions only once per tab/day.
-- `GET /v1/site/stats?days=30` — public daily aggregates; accepted range is 1–90 days.
+- `POST /v1/site/visit` — body: `{ "sessionId": "<uuid>" }`; increments page views and increments tab sessions once per tab/day.
+- `POST /v1/site/heartbeat` — body: `{ "sessionId": "<uuid>" }`; refreshes the tab's online presence.
+- `POST /v1/site/download` — body: `{ "eventId": "<uuid>", "asset": "stable-installer" }`; counts one installer-link activation per event UUID.
+- `GET /v1/site/stats?days=30` — public daily aggregates and approximate active-tab count; accepted range is 1–90 days.
 
-The Worker accepts browser requests only from the configured website origins. Statistics are approximate tab sessions, not people or verified unique visitors.
+Browser POST requests are restricted to configured website origins. Statistics are approximate tab sessions, not verified people.
 
 ## Local checks
 
@@ -36,4 +45,4 @@ The Worker accepts browser requests only from the configured website origins. St
 npm test
 ```
 
-Tests use Node's built-in test runner and a small in-memory D1 substitute; no third-party packages are required.
+Tests use Node's built-in test runner and an in-memory D1 substitute; no third-party packages are required.
