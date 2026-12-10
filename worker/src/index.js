@@ -149,11 +149,29 @@ async function recordHeartbeat(request, env) {
   return json({ accepted: true, activeNow: Number(active?.active || 0) }, 202);
 }
 
+async function readDownloadBody(request) {
+  const contentType = request.headers.get("Content-Type") || "";
+  if (contentType.toLowerCase().includes("application/json"))
+    return readJsonBody(request);
+
+  if (contentType.toLowerCase().startsWith("text/plain")) {
+    try {
+      const text = await request.text();
+      if (text.length > 1024) return { error: fail("Request body too large", 413) };
+      return { input: JSON.parse(text) };
+    } catch {
+      return { error: fail("Invalid JSON body") };
+    }
+  }
+
+  return { error: fail("Content-Type must be application/json or text/plain", 415) };
+}
+
 async function recordDownload(request, env) {
   if (!env.DB)
     return fail("Statistics database is not configured", 503);
 
-  const body = await readJsonBody(request);
+  const body = await readDownloadBody(request);
   if (body.error) return body.error;
   const input = body.input;
 
