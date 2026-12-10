@@ -73,10 +73,15 @@
         if (!asset) return;
 
         // This records a download start (a click), not a confirmed completed file transfer.
-        void postJson("/v1/site/download", {
-          eventId: createUuid(),
-          asset
-        }, true).catch(() => {
+        const payload = JSON.stringify({ eventId: createUuid(), asset });
+        if (typeof navigator.sendBeacon === "function") {
+          const queued = navigator.sendBeacon(
+            API + "/v1/site/download",
+            new Blob([payload], { type: "text/plain;charset=UTF-8" })
+          );
+          if (queued) return;
+        }
+        void postJson("/v1/site/download", JSON.parse(payload), true).catch(() => {
           // Analytics must never interfere with the actual GitHub download.
         });
       }, { capture: true });
