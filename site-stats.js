@@ -91,12 +91,16 @@
     const sessionId = getSessionId();
     if (!sessionId) return;
     try {
-      await fetch(API + "/v1/site/heartbeat", {
+      const response = await fetch(API + "/v1/site/heartbeat", {
         method: "POST", mode: "cors", credentials: "omit",
         referrerPolicy: "no-referrer", keepalive: true,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId })
       });
+      if (!response.ok) return;
+      const data = await response.json().catch(() => ({}));
+      if (Number.isFinite(Number(data.activeNow)))
+        setText("siteStatsOnline", numberFormat.format(Number(data.activeNow)));
     } catch { /* Presence tracking is optional and must never affect the site. */ }
   };
 
@@ -116,7 +120,7 @@
     }
 
     const data = await response.json();
-    setText("siteStatsOnline", numberFormat.format(data.online || 0));
+    setText("siteStatsOnline", numberFormat.format(data.activeNow || 0));
     setText("siteStatsViewsToday", numberFormat.format(data.today?.views || 0));
     setText("siteStatsSessionsToday", numberFormat.format(data.today?.sessions || 0));
     setText("siteStatsViews30", numberFormat.format(data.totals?.views || 0));
@@ -125,7 +129,7 @@
     setText("siteStatsUpdated", "Обновлено: " + new Intl.DateTimeFormat("ru-RU", {
       hour: "2-digit", minute: "2-digit"
     }).format(new Date()));
-    setText("siteStatsStatus", "Счётчик работает. Значения обновляются при посещении страниц сайта.");
+    setText("siteStatsStatus", "Счётчик работает. Онлайн-статус обновляется примерно раз в минуту.");
   };
 
   const loadReleaseDownloads = async () => {
