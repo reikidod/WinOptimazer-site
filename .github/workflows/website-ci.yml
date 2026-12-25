@@ -2,22 +2,25 @@ name: Website CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta]
     paths:
       - "index.html"
       - "styles.css"
       - "script.js"
       - "site-stats.js"
       - "assets/**"
+      - "features/**"
       - "worker/**"
       - ".github/workflows/**"
   pull_request:
-    branches: [main]
+    branches: [main, beta]
     paths:
       - "index.html"
       - "styles.css"
       - "script.js"
+      - "site-stats.js"
       - "assets/**"
+      - "features/**"
       - "worker/**"
       - ".github/workflows/**"
   workflow_dispatch:
@@ -36,12 +39,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-
       - name: Check required site files
         shell: bash
         run: |
@@ -49,13 +50,11 @@ jobs:
           for file in index.html styles.css script.js site-stats.js assets/winoptimizer-mark.svg; do
             test -s "$file" || { echo "::error file=$file::Required website file is missing or empty"; exit 1; }
           done
-
       - name: Check JavaScript syntax
         run: |
           node --check script.js
           node --check site-stats.js
-
-      - name: Check HTML document structure
+      - name: Check HTML structure and content policy
         shell: bash
         run: |
           set -euo pipefail
@@ -63,13 +62,14 @@ jobs:
           grep -Eiq '<html[^>]*lang="ru"' index.html
           grep -Eiq '<meta[^>]+name="viewport"' index.html
           grep -Eiq '</html>[[:space:]]*$' index.html
-          # Allow cache-busting query strings and fragments on the stylesheet URL.
           grep -Eiq 'href="styles\.css([?#][^"]*)?"' index.html
-          grep -Fq -- "--text-primary: #1E293B;" styles.css
-          grep -Fq -- "--text-secondary: #475569;" styles.css
-          grep -Fq -- "--text-dim: #64748B;" styles.css
-          echo "HTML and light-theme contrast token checks passed."
-
+          grep -Fq -- "--bg:#0b1118" styles.css
+          grep -Fq -- "--accent:#39dda7" styles.css
+          grep -Fq 'id="siteStatsDownloads"' index.html
+          grep -Fq 'id="siteStatsOnline"' index.html
+          grep -Fq 'id="roadmap-content"' index.html
+          ! grep -Eiq 'reg add|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|Disable[A-Za-z]+' index.html
+          echo "Website structure and public-facing content checks passed."
       - name: Test site statistics Worker
         working-directory: worker
         run: npm test
