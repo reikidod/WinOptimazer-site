@@ -9,8 +9,9 @@
       if (saved && uuidPattern.test(saved)) return saved;
 
       const value = (() => {
-        if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-        const bytes = crypto.getRandomValues(new Uint8Array(16));
+        if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+        if (!globalThis.crypto?.getRandomValues) return null;
+        const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
         bytes[6] = (bytes[6] & 0x0f) | 0x40;
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
         const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
@@ -21,7 +22,7 @@
       sessionStorage.setItem(SESSION_KEY, value);
       return value;
     } catch {
-      return typeof crypto.randomUUID === "function" ? crypto.randomUUID() : null;
+      return globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : null;
     }
   };
 
@@ -116,7 +117,6 @@
 
     const data = await response.json();
     setText("siteStatsOnline", numberFormat.format(data.online || 0));
-    setText("siteStatsOnline", numberFormat.format(data.online || 0));
     setText("siteStatsViewsToday", numberFormat.format(data.today?.views || 0));
     setText("siteStatsSessionsToday", numberFormat.format(data.today?.sessions || 0));
     setText("siteStatsViews30", numberFormat.format(data.totals?.views || 0));
@@ -139,25 +139,34 @@
     setText("siteStatsDownloads", numberFormat.format(total));
   };
 
+  const showAnalyticsUnavailable = () => {
+    setText("siteStatsStatus", "Статистика посещаемости временно недоступна. Основные функции сайта продолжают работать.");
+    const chart = document.getElementById("siteStatsChart");
+    if (!chart) return;
+    chart.replaceChildren();
+    const message = document.createElement("p");
+    message.className = "site-stats-loading";
+    message.textContent = "Нет соединения с сервисом аналитики.";
+    chart.append(message);
+  };
+
   const initialize = async () => {
-    try {
-      await trackPageView();
-      await sendHeartbeat();
+    // Optional integrations fail independently and never block the main site.
+    const sessionId = getSessionId();
+    if (sessionId) {
+      void trackPageView().catch(() => {});
+      void sendHeartbeat();
       window.setInterval(sendHeartbeat, 45000);
-      if (document.getElementById("siteStatsChart")) await loadStatistics();
-    } catch (error) {
-      setText("siteStatsStatus", "Статистика посещаемости временно недоступна. Основные функции сайта продолжают работать.");
-      const chart = document.getElementById("siteStatsChart");
-      if (chart) {
-        chart.replaceChildren();
-        const message = document.createElement("p");
-        message.className = "site-stats-loading";
-        message.textContent = "Нет соединения с сервисом аналитики.";
-        chart.append(message);
+    }
+
+    if (document.getElementById("siteStatsChart")) {
+      try {
+        await loadStatistics();
+      } catch {
+        showAnalyticsUnavailable();
       }
     }
 
-    // Release download counts come directly from GitHub and remain available even if analytics is offline.
     if (document.getElementById("siteStatsDownloads"))
       await loadReleaseDownloads().catch(() => setText("siteStatsDownloads", "—"));
   };
