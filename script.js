@@ -61,7 +61,9 @@
       for (const line of lines) {
         const match = line.match(/^## Этап\s+(\d+)\.\s+(.+)$/);
         if (match) {
-          current = { number: match[1], title: match[2].replace(/\s+—\s+(выполнен|в работе)$/i, ''), total: 0, done: 0 };
+          const heading = match[2].trim();
+          const declared = heading.match(/\s+—\s+(выполнен|в работе|на проверке|отложен|отложено)$/i);
+          current = { number: match[1], title: heading.replace(/\s+—\s+(выполнен|в работе|на проверке|отложен|отложено)$/i, ''), declaredStatus: declared ? declared[1].toLowerCase() : '', total: 0, done: 0 };
           stages.push(current);
         } else if (current) {
           const task = line.match(/^\s*-\s+\[([ xX])\]\s+/);
@@ -73,8 +75,15 @@
       const done = stages.reduce((sum, stage) => sum + stage.done, 0);
       const percent = total ? Math.round(done / total * 100) : 0;
       const cards = stages.map(stage => {
-        const state = stage.total && stage.done === stage.total ? 'done' : stage.done ? 'active' : 'pending';
-        const label = state === 'done' ? 'Завершено' : state === 'active' ? 'В работе' : 'Запланировано';
+        const declared = stage.declaredStatus;
+        const state = /отлож/.test(declared) ? 'deferred'
+          : /провер/.test(declared) ? 'review'
+          : /выполнен/.test(declared) || (stage.total > 0 && stage.done === stage.total) ? 'done'
+          : /в работе/.test(declared) || stage.done > 0 ? 'active' : 'pending';
+        const label = state === 'done' ? 'Выполнено'
+          : state === 'active' ? 'В разработке'
+          : state === 'review' ? 'На проверке'
+          : state === 'deferred' ? 'Отложено' : 'Запланировано';
         const ratio = stage.total ? Math.round(stage.done / stage.total * 100) : 0;
         return '<details class="roadmap-stage"><summary><span class="roadmap-stage-number">' +
           String(stage.number).padStart(2, '0') + '</span><span><span class="roadmap-stage-title">' +
